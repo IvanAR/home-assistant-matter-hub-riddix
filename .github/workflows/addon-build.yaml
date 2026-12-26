@@ -1,0 +1,73 @@
+name: Build Add-on Image
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versão da imagem/app (precisa bater com hamh/config.yaml)"
+        required: true
+        default: "2.1.3-ivanar.1"
+        type: string
+      ref:
+        description: "Branch, tag ou commit para compilar"
+        required: true
+        default: "fix/climate-storage-restart-hardening"
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: addon-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: "Test, build and push add-on"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+
+      - name: Setup Environment
+        uses: ./.github/actions/setup-node
+
+      - name: Install Dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm run lint
+
+      - name: Test
+        run: pnpm run test
+
+      - name: Build
+        run: pnpm run build
+        env:
+          APP_VERSION: ${{ inputs.version }}
+
+      - name: Setup Docker
+        uses: ./.github/actions/setup-docker
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push add-on image
+        uses: docker/build-push-action@v7
+        with:
+          push: true
+          platforms: linux/amd64,linux/arm64
+          context: apps/home-assistant-matter-hub
+          file: apps/home-assistant-matter-hub/addon.Dockerfile
+          build-args: |
+            NODE_VERSION=24
+            PACKAGE_VERSION=${{ inputs.version }}
+          tags: |
+            ghcr.io/ivanar/home-assistant-matter-hub-addon:${{ inputs.version }}
